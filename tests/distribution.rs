@@ -21,7 +21,7 @@ use std::{
 };
 
 const VERSION: &str = "0.1.0";
-const BASE: &str = "https://github.com/lazysnail1024/zed-argocd/releases/download";
+const BASE: &str = "https://github.com/lazysnail1024/argocd-lsp/releases/download";
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 struct Scratch(PathBuf);

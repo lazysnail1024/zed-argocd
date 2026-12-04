@@ -94,7 +94,7 @@ else
     cp "$assets_dir/SHA256SUMS" "$work/SHA256SUMS"
   else
     command -v curl >/dev/null 2>&1 || die 'curl is required'
-    base="https://github.com/$repo/releases/download/zed-v$version"
+    base="https://github.com/$repo/releases/download/v$version"
     curl -fLsS --retry 2 --connect-timeout 15 --max-time 120 "$base/SHA256SUMS" -o "$work/SHA256SUMS"
     curl -fLsS --retry 2 --connect-timeout 15 --max-time 120 "$base/$archive" -o "$work/$archive"
   fi

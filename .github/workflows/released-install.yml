@@ -1,0 +1,114 @@
+name: Published Zed adapter file-install acceptance
+
+on:
+  workflow_run:
+    workflows:
+      - Release independent Zed adapter
+    types:
+      - completed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  source:
+    name: Validate successful publication identity
+    runs-on: ubuntu-24.04
+    outputs:
+      source: ${{ steps.identity.outputs.source }}
+      execute: ${{ steps.identity.outputs.execute }}
+    steps:
+      - name: Read trusted upstream metadata before checkout
+        id: identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python - <<'PY_IDENTITY'
+          import json, os, subprocess
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+
+          def api(path):
+              return json.loads(subprocess.check_output(['gh', 'api', path]))
+
+          repository = os.environ['GITHUB_REPOSITORY']
+          if os.environ['GITHUB_EVENT_NAME'] == 'workflow_run':
+              upstream = event['workflow_run']
+              run = api(f"/repos/{repository}/actions/runs/{upstream['id']}/attempts/{upstream['run_attempt']}")
+              workflow = api(f"/repos/{repository}/actions/workflows/{run['workflow_id']}")
+              assert run['repository']['full_name'] == repository and run['head_repository']['full_name'] == repository
+              assert workflow['path'] == '.github/workflows/release.yml' and workflow['name'] == 'Release independent Zed adapter'
+              assert run['event'] in ('push', 'workflow_dispatch') and run['head_sha'] == upstream['head_sha']
+              assert run['id'] == upstream['id'] and run['run_attempt'] == upstream['run_attempt']
+              jobs = api(f"/repos/{repository}/actions/runs/{upstream['id']}/attempts/{upstream['run_attempt']}/jobs")['jobs']
+              publish_jobs = [job for job in jobs if job.get('name') == 'publish']
+              published = bool(publish_jobs) and publish_jobs[0].get('conclusion') == 'success'
+              execute = run['conclusion'] == 'success' and published
+              source = run['head_sha']
+          else:
+              execute = True
+              source = os.environ['GITHUB_SHA']
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('source=' + source + '\nexecute=' + str(execute).lower() + '\n')
+          if not execute:
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+                  output.write('Publication was skipped, failed or cancelled; online release installation was not executed.\n')
+          PY_IDENTITY
+
+  install:
+    if: needs.source.outputs.execute == 'true'
+    needs: source
+    name: Real Release file-install E2E (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.source.outputs.source }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14.0'
+      - name: Install, upgrade, roll back and fault-inject using public Release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tests/install_e2e.py --report artifacts/zed-installer --source-commit "${{ needs.source.outputs.source }}"
+      - name: Retain file-install evidence (not a Zed GUI test)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: zed-argocd-released-installer-${{ matrix.runner }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/zed-installer/
+          if-no-files-found: error
+          retention-days: 30
+
+  acceptance:
+    name: Published installation result
+    if: always()
+    needs:
+      - source
+      - install
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Reject skipped installation after successful publication
+        env:
+          SOURCE_RESULT: ${{ needs.source.result }}
+          EXECUTE: ${{ needs.source.outputs.execute }}
+          INSTALL_RESULT: ${{ needs.install.result }}
+        run: |
+          test "$SOURCE_RESULT" = success
+          if [ "$EXECUTE" = true ]; then
+            test "$INSTALL_RESULT" = success
+          else
+            test "$INSTALL_RESULT" = skipped
+            echo 'Publication was skipped, failed or cancelled; installation not executed.' >> "$GITHUB_STEP_SUMMARY"
+          fi

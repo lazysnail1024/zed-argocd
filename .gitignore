@@ -1,2 +1,12 @@
 /target/
 /extension.wasm
+/artifacts/
+/build/
+/dist/
+__pycache__/
+*.pyc
+*.tmp
+/AGENTS.md
+/DESIGN.md
+/tests/*SCENARIOS.md
+/tests/FAILURE_MODES.md

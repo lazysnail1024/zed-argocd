@@ -1,0 +1,183 @@
+name: Zed adapter acceptance
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_version:
+        description: Optional exact adapter version for a tagged release
+        type: string
+        default: ''
+    outputs:
+      version:
+        description: Independently versioned Zed adapter
+        value: ${{ jobs.package.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust installer behavior (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --target wasm32-wasip2
+      - name: Check formatting and actual installer tests
+        run: |
+          mkdir -p artifacts/zed-rust
+          cargo fmt --all -- --check
+          cargo test --locked 2>&1 | tee artifacts/zed-rust/tests.log
+      - name: Retain Rust evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: zed-argocd-rust-${{ matrix.runner }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/zed-rust/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  package:
+    name: Standalone WASM package and ablations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14.0'
+      - name: Validate the independent adapter version
+        id: version
+        env:
+          REQUESTED_VERSION: ${{ inputs.release_version }}
+        run: |
+          resolved=$(python package.py)
+          printf '%s\n' "$resolved" >> "$GITHUB_OUTPUT"
+          if [[ -n "$REQUESTED_VERSION" && "$resolved" != "version=$REQUESTED_VERSION" ]]; then
+            echo 'Requested adapter version differs from its manifest.' >&2
+            exit 1
+          fi
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --target wasm32-wasip2
+      - name: Build the standalone WASM component
+        run: cargo build --locked --release --target wasm32-wasip2
+      - name: Exercise real package creation, extraction, notices and refusals
+        run: python tests/package_e2e.py --wasm target/wasm32-wasip2/release/zed_argocd.wasm --output artifacts/zed/package-e2e
+      - name: Prove independence and detect removed package guards
+        run: python tests/ablate_distribution.py --output artifacts/zed/distribution-ablation
+      - name: Exercise the real identity probe process
+        run: |
+          cargo build --locked --offline --example identity_probe
+          python tests/adapter_e2e.py target/debug/examples/identity_probe artifacts/zed/identity-probe
+      - name: Detect compiling identity guard removals
+        run: python tests/ablate_identity.py --output artifacts/zed/identity-ablation
+      - name: Validate shipped snippets against the pinned native server
+        run: |
+          python - <<'PY_SNIPPETS'
+          import hashlib, pathlib, subprocess, sys, tempfile, urllib.request
+
+          native_version = pathlib.Path('native-server-version').read_text().strip()
+          asset = f'argocd-ls-{native_version}-linux-amd64'
+          base = f'https://github.com/lazysnail1024/argocd-lsp/releases/download/v{native_version}'
+          with tempfile.TemporaryDirectory(prefix='argocd-snippets-native-') as tmp:
+              work = pathlib.Path(tmp)
+              for name in ('SHA256SUMS', asset):
+                  req = urllib.request.Request(f'{base}/{name}', headers={'User-Agent': 'zed-argocd-ci'})
+                  with urllib.request.urlopen(req, timeout=120) as resp:
+                      (work / name).write_bytes(resp.read())
+              expected = [line.split('  ', 1)[0] for line in (work / 'SHA256SUMS').read_text().splitlines()
+                          if line.endswith('  ' + asset)]
+              binary = work / asset
+              actual = hashlib.sha256(binary.read_bytes()).hexdigest()
+              if expected != [actual]:
+                  raise SystemExit(f'Pinned native SHA256 mismatch for {asset}')
+              binary.chmod(0o755)
+              subprocess.run([sys.executable, 'tests/snippets_e2e.py', str(binary), 'artifacts/zed/snippets'], check=True)
+          PY_SNIPPETS
+      - name: Package the exact clean adapter source
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+          ADAPTER_VERSION: ${{ steps.version.outputs.version }}
+        run: python package.py --wasm target/wasm32-wasip2/release/zed_argocd.wasm --output artifacts/zed-release --source-commit "$SOURCE_COMMIT" --tag "v${ADAPTER_VERSION}"
+      - name: Retain the verified installable adapter
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: zed-argocd-adapter-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/zed-release/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Retain successful and failed package evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: zed-argocd-package-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/zed/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  install:
+    name: Candidate installer E2E (${{ matrix.runner }})
+    needs: [package]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: zed-argocd-adapter-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/zed-release
+      - name: Exercise candidate file installation, upgrade, rollback and fault recovery
+        shell: bash
+        run: python tests/install_e2e.py --assets-dir artifacts/zed-release --source-commit "${{ github.sha }}" --report artifacts/zed-installer
+      - name: Retain candidate file-install evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: zed-argocd-candidate-installer-${{ matrix.runner }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/zed-installer/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  acceptance:
+    name: ${{ github.event_name == 'pull_request' && 'Zed acceptance gate' || 'Zed adapter evidence' }}
+    if: always()
+    needs: [rust, package, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every independent adapter check
+        env:
+          RUST_RESULT: ${{ needs.rust.result }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          INSTALL_RESULT: ${{ needs.install.result }}
+        run: test "$RUST_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$INSTALL_RESULT" = success

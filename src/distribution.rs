@@ -40,7 +40,7 @@ fn valid_release_version(version: &str) -> bool {
 
 const MAX_BINARY: u64 = 128 * 1024 * 1024;
 const MAX_SUMS: u64 = 64 * 1024;
-const REPOSITORY: &str = "lazysnail1024/zed-argocd";
+const REPOSITORY: &str = "lazysnail1024/argocd-lsp";
 
 pub trait Host {
     fn download(&mut self, url: &str, destination: &Path) -> Result<(), String>;

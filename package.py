@@ -15,6 +15,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 EXTENSION_ID = "argocd-lsp"
 SERVER_ID = "argocd-ls"
+NATIVE_REPOSITORY = ("lazysnail1024", "argocd-lsp")
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.(?:0|[1-9][0-9]*))?"
 
 
@@ -57,12 +58,12 @@ def identity(tag=None):
     capabilities = manifest.get("capabilities", [])
     required = [
         {"kind": "process:exec", "command": "*", "args": ["version", "--json"]},
-        {"kind": "download_file", "host": "github.com", "path": [*parts, "releases", "download", "**"]},
+        {"kind": "download_file", "host": "github.com", "path": [*NATIVE_REPOSITORY, "releases", "download", "**"]},
     ]
     if any(capability not in capabilities for capability in required):
         raise ValueError("Required Zed process or download capability is missing")
-    if tag is not None and tag != "zed-v" + version:
-        raise ValueError("Zed tag must match zed-v plus the adapter version")
+    if tag is not None and tag != "v" + version:
+        raise ValueError("Release tag must match v plus the adapter version")
     return cargo, manifest, native
 
 

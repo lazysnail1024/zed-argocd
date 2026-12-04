@@ -143,7 +143,7 @@ def main():
                 destination = scratch / ("result-" + name)
                 command = [sys.executable, str(source / "package.py"), "--wasm", str(wasm),
                            "--output", str(destination), "--source-commit", commit_sha or sha,
-                           "--tag", tag or "zed-v" + version]
+                           "--tag", tag or "v" + version]
                 result = subprocess.run(command, cwd=source, capture_output=True, text=True, timeout=180)
                 (out / (name + ".stdout")).write_text(result.stdout)
                 (out / (name + ".stderr")).write_text(result.stderr)
@@ -162,7 +162,7 @@ def main():
             assert all((second / name).read_bytes() == (first / name).read_bytes()
                        for name in [report["package"]["archive"], "zed-adapter.json", "SHA256SUMS"]), "Packaging the same inputs was not deterministic"
             invoke("wrong-source-commit", 2, "exact clean committed source", commit_sha="0" * 40)
-            invoke("wrong-release-tag", 2, "Zed tag", tag="v" + version)
+            invoke("wrong-release-tag", 2, "Release tag", tag="zed-v" + version)
 
             manifest_path = source / "extension.toml"
             cargo_path = source / "Cargo.toml"
@@ -176,6 +176,7 @@ def main():
                 ("wrong-language-id", {manifest_path: manifest_text.replace('Helm = "helm"', 'Helm = "yaml"').encode()}, "language IDs"),
                 ("wrong-cargo-version", {cargo_path: cargo_path.read_bytes().replace(version.encode(), b"9.9.8-alpha.1", 1)}, "Cargo and extension versions"),
                 ("stale-native-pin", {native_path: b"9.9.8-alpha.1\n"}, "WASM release metadata"),
+                ("wrong-download-capability", {manifest_path: manifest_text.replace('["lazysnail1024", "argocd-lsp",', '["lazysnail1024", "zed-argocd",', 1).encode()}, "download capability"),
                 ("wrong-library-api", {manifest_path: (manifest_text+'\n[lib]\nkind="Rust"\nversion="9.9.9"\n').encode()}, "library declaration"),
                 ("unsafe-resource", {manifest_path: manifest_text.replace(snippets[0], "../outside.json").encode()}, "Unsafe or duplicate adapter resource"),
                 ("duplicate-resource", {manifest_path: manifest_text.replace('snippets = ["'+snippets[0]+'"]', 'snippets = ["'+snippets[0]+'", "'+snippets[0]+'"]' ).encode()}, "Unsafe or duplicate adapter resource"),

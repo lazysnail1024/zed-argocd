@@ -86,7 +86,7 @@ try {
             Copy-Item -LiteralPath $sourceArchive -Destination $archive
             Copy-Item -LiteralPath $sourceChecksums -Destination $checksums
         } else {
-            $base = "https://github.com/$repo/releases/download/zed-v$Version"
+            $base = "https://github.com/$repo/releases/download/v$Version"
             Invoke-WebRequest -Uri "$base/SHA256SUMS" -OutFile $checksums -UseBasicParsing
             Invoke-WebRequest -Uri "$base/$archiveName" -OutFile $archive -UseBasicParsing
         }
