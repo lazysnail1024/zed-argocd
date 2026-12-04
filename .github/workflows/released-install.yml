@@ -24,40 +24,36 @@ jobs:
         id: identity
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          python - <<'PY_IDENTITY'
-          import json, os, subprocess
-          from pathlib import Path
-
-          event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-
-          def api(path):
-              return json.loads(subprocess.check_output(['gh', 'api', path]))
-
-          repository = os.environ['GITHUB_REPOSITORY']
-          if os.environ['GITHUB_EVENT_NAME'] == 'workflow_run':
-              upstream = event['workflow_run']
-              run = api(f"/repos/{repository}/actions/runs/{upstream['id']}/attempts/{upstream['run_attempt']}")
-              workflow = api(f"/repos/{repository}/actions/workflows/{run['workflow_id']}")
-              assert run['repository']['full_name'] == repository and run['head_repository']['full_name'] == repository
-              assert workflow['path'] == '.github/workflows/release.yml' and workflow['name'] == 'Release independent Zed adapter'
-              assert run['event'] in ('push', 'workflow_dispatch') and run['head_sha'] == upstream['head_sha']
-              assert run['id'] == upstream['id'] and run['run_attempt'] == upstream['run_attempt']
-              jobs = api(f"/repos/{repository}/actions/runs/{upstream['id']}/attempts/{upstream['run_attempt']}/jobs")['jobs']
-              publish_jobs = [job for job in jobs if job.get('name') == 'publish']
-              published = bool(publish_jobs) and publish_jobs[0].get('conclusion') == 'success'
-              execute = run['conclusion'] == 'success' and published
-              source = run['head_sha']
-          else:
-              execute = True
-              source = os.environ['GITHUB_SHA']
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write('source=' + source + '\nexecute=' + str(execute).lower() + '\n')
-          if not execute:
-              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
-                  output.write('Publication was skipped, failed or cancelled; online release installation was not executed.\n')
-          PY_IDENTITY
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            run_id=$(jq -r '.workflow_run.id' "$GITHUB_EVENT_PATH")
+            attempt=$(jq -r '.workflow_run.run_attempt' "$GITHUB_EVENT_PATH")
+            expected_sha=$(jq -r '.workflow_run.head_sha' "$GITHUB_EVENT_PATH")
+            run_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/attempts/${attempt}")
+            wf_id=$(jq -r '.workflow_id' <<<"$run_json")
+            wf_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf_id}")
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$expected_sha" \
+              '.repository.full_name == $repo and .head_repository.full_name == $repo and (.event == "push" or .event == "workflow_dispatch") and .head_sha == $sha' \
+              <<<"$run_json" >/dev/null
+            jq -e '.path == ".github/workflows/release.yml" and .name == "Release independent Zed adapter"' <<<"$wf_json" >/dev/null
+            jobs_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/attempts/${attempt}/jobs")
+            published=$(jq -r '[.jobs[] | select(.name == "publish" and .conclusion == "success")] | length > 0' <<<"$jobs_json")
+            conclusion=$(jq -r '.conclusion' <<<"$run_json")
+            if [[ "$conclusion" == "success" && "$published" == "true" ]]; then
+              execute=true
+            else
+              execute=false
+            fi
+            source="$expected_sha"
+          else
+            execute=true
+            source="$GITHUB_SHA"
+          fi
+          printf 'source=%s\nexecute=%s\n' "$source" "$execute" >> "$GITHUB_OUTPUT"
+          if [[ "$execute" != "true" ]]; then
+            echo 'Publication was skipped, failed or cancelled; online release installation was not executed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   install:
     if: needs.source.outputs.execute == 'true'
@@ -74,14 +70,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.source.outputs.source }}
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.14.0'
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: rustup toolchain install 1.99.1 --profile minimal
       - name: Install, upgrade, roll back and fault-inject using public Release assets
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python tests/install_e2e.py --report artifacts/zed-installer --source-commit "${{ needs.source.outputs.source }}"
+        run: cargo xtask test-install --report artifacts/zed-installer --source-commit "${{ needs.source.outputs.source }}"
       - name: Retain file-install evidence (not a Zed GUI test)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
