@@ -81,6 +81,8 @@ jobs:
             echo 'Requested adapter version differs from its manifest.' >&2
             exit 1
           fi
+      - name: Lint repository hygiene and documentation links
+        run: ./target/debug/examples/xtask lint-repo
       - name: Exercise real package creation, extraction, notices and refusals
         run: ./target/debug/examples/xtask test-package --wasm target/wasm32-wasip2/release/zed_argocd.wasm --output artifacts/zed/package-e2e
       - name: Exercise the real identity probe process

@@ -4,6 +4,7 @@ macro_rules! chk {
 macro_rules! need {
     ($e:expr => $($t:tt)+) => { match $e { Some(v) => v, None => return Err(format!($($t)+)) } };
 }
+mod lint_repo;
 mod package;
 mod test_adapter;
 mod test_install;
@@ -51,13 +52,14 @@ fn run(c: &str, rest: &[String]) -> package::Res {
             let (a, r) = (opt("--assets-dir")?, opt("--report")?);
             test_install::run(&root, &s, a.as_deref(), r.as_deref())
         }
+        "lint-repo" => lint_repo::run(&root),
         other => Err(format!("Unknown xtask subcommand: {other}")),
     }
 }
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
-        eprintln!("Usage: cargo xtask <version|package|test-package|test-adapter|test-snippets|test-install> [options]");
+        eprintln!("Usage: cargo xtask <version|package|lint-repo|test-package|test-adapter|test-snippets|test-install> [options]");
         return ExitCode::from(2);
     };
     let test = "test-package test-adapter test-snippets test-install"
