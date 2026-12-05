@@ -1,3 +1,9 @@
+macro_rules! chk {
+    ($c:expr => $($t:tt)+) => { if !$c { return Err(format!($($t)+)); } };
+}
+macro_rules! need {
+    ($e:expr => $($t:tt)+) => { match $e { Some(v) => v, None => return Err(format!($($t)+)) } };
+}
 mod package;
 mod test_adapter;
 mod test_install;
@@ -6,123 +12,62 @@ mod test_snippets;
 mod toml_min;
 mod zip_store;
 
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::{path::PathBuf, process::ExitCode};
 
-fn root_dir() -> PathBuf {
-    std::env::current_dir().expect("cannot determine current working directory")
-}
-
-fn flag_value(args: &[String], flag: &str) -> Result<Option<String>, String> {
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == flag {
-            let val = args
-                .get(i + 1)
-                .ok_or_else(|| format!("{flag} requires a value"))?;
-            return Ok(Some(val.clone()));
-        }
-        i += 1;
-    }
-    Ok(None)
-}
-
-fn has_flag(args: &[String], flag: &str) -> bool {
-    args.iter().any(|a| a == flag)
-}
-
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
-        eprintln!(
-            "Usage: cargo xtask <version|package|test-package|test-adapter|test-snippets|test-install> [options]"
-        );
-        return ExitCode::from(2);
-    }
-    let root = root_dir();
-    let rest = &args[1..];
-    let (res, err_code) = match args[0].as_str() {
+fn run(c: &str, rest: &[String]) -> package::Res {
+    let root = std::env::current_dir().unwrap();
+    let ctx = if c == "package" { "Packaging" } else { c };
+    let flag = |k: &str| -> package::Res<Option<String>> {
+        let Some(i) = rest.iter().position(|a| a == k) else {
+            return Ok(None);
+        };
+        Ok(Some(
+            need!(rest.get(i + 1) => "{k} requires a value").clone(),
+        ))
+    };
+    let req = |k: &str| Ok::<_, String>(need!(flag(k)? => "{ctx} needs {k}"));
+    let path = |k: &str| req(k).map(PathBuf::from);
+    let opt = |k: &str| Ok::<_, String>(flag(k)?.map(PathBuf::from));
+    match c {
         "version" => {
-            let tag = match flag_value(rest, "--tag") {
-                Ok(v) => v,
-                Err(e) => {
-                    eprintln!("{e}");
-                    return ExitCode::from(2);
-                }
-            };
-            let r = package::identity(&root, tag.as_deref()).map(|id| {
-                println!("version={}", id.version);
-            });
-            (r, 2)
+            let v = package::identity(&root, flag("--tag")?.as_deref())?.2;
+            Ok(println!("version={v}"))
         }
         "package" => {
-            let r = (|| -> Result<(), String> {
-                let wasm =
-                    PathBuf::from(flag_value(rest, "--wasm")?.ok_or("Packaging needs --wasm")?);
-                let output =
-                    PathBuf::from(flag_value(rest, "--output")?.ok_or("Packaging needs --output")?);
-                let commit = flag_value(rest, "--source-commit")?
-                    .ok_or("Packaging needs --source-commit")?;
-                let tag = flag_value(rest, "--tag")?;
-                let record =
-                    package::package_adapter(&root, &wasm, &output, &commit, tag.as_deref())?;
-                println!("{}", serde_json::to_string(&record).unwrap());
-                Ok(())
-            })();
-            (r, 2)
+            let (w, o) = (path("--wasm")?, path("--output")?);
+            let (s, t) = (req("--source-commit")?, flag("--tag")?);
+            let rec = package::package(&root, &w, &o, &s, t.as_deref())?;
+            Ok(println!("{rec}"))
         }
-        "test-package" => {
-            let r = (|| -> Result<(), String> {
-                let wasm =
-                    PathBuf::from(flag_value(rest, "--wasm")?.ok_or("test-package needs --wasm")?);
-                let output = PathBuf::from(
-                    flag_value(rest, "--output")?.ok_or("test-package needs --output")?,
-                );
-                test_package::run(&root, &wasm, &output)
-            })();
-            (r, 1)
-        }
-        "test-adapter" => {
-            let r = (|| -> Result<(), String> {
-                let binary = PathBuf::from(
-                    flag_value(rest, "--binary")?.ok_or("test-adapter needs --binary")?,
-                );
-                let output = PathBuf::from(
-                    flag_value(rest, "--output")?.ok_or("test-adapter needs --output")?,
-                );
-                test_adapter::run(&binary, &output)
-            })();
-            (r, 1)
-        }
+        "test-package" => test_package::run(&root, &path("--wasm")?, &path("--output")?),
+        "test-adapter" => test_adapter::run(&path("--binary")?, &path("--output")?),
         "test-snippets" => {
-            let r = (|| -> Result<(), String> {
-                let binary = flag_value(rest, "--binary")?.map(PathBuf::from);
-                let download_pinned = has_flag(rest, "--download-pinned");
-                let output = PathBuf::from(
-                    flag_value(rest, "--output")?.ok_or("test-snippets needs --output")?,
-                );
-                test_snippets::run(&root, binary.as_deref(), download_pinned, &output)
-            })();
-            (r, 1)
+            let (b, o) = (opt("--binary")?, path("--output")?);
+            let dl = rest.iter().any(|x| x == "--download-pinned");
+            test_snippets::run(&root, b.as_deref(), dl, &o)
         }
         "test-install" => {
-            let r = (|| -> Result<(), String> {
-                let commit = flag_value(rest, "--source-commit")?
-                    .ok_or("test-install needs --source-commit")?;
-                let assets = flag_value(rest, "--assets-dir")?.map(PathBuf::from);
-                let report = flag_value(rest, "--report")?.map(PathBuf::from);
-                test_install::run(&root, &commit, assets.as_deref(), report.as_deref())
-            })();
-            (r, 1)
+            let s = req("--source-commit")?;
+            let (a, r) = (opt("--assets-dir")?, opt("--report")?);
+            test_install::run(&root, &s, a.as_deref(), r.as_deref())
         }
-        other => (Err(format!("Unknown xtask subcommand: {other}")), 2),
+        other => Err(format!("Unknown xtask subcommand: {other}")),
+    }
+}
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((cmd, rest)) = args.split_first() else {
+        eprintln!("Usage: cargo xtask <version|package|test-package|test-adapter|test-snippets|test-install> [options]");
+        return ExitCode::from(2);
     };
-
-    match res {
+    let test = "test-package test-adapter test-snippets test-install"
+        .split(' ')
+        .any(|x| x == cmd);
+    match run(cmd, rest) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(msg) => {
-            eprintln!("{msg}");
-            ExitCode::from(err_code)
+        Err(m) => {
+            eprintln!("{m}");
+            ExitCode::from(if test { 1 } else { 2 })
         }
     }
 }
