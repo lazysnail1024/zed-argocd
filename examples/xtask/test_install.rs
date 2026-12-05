@@ -7,7 +7,14 @@ type Env = BTreeMap<String, String>;
 type Ctx<'a> = (bool, &'a Path, &'a Env, &'a str);
 const PLATS: &str = "linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64.exe";
 const DEFS: &str = "install.sh|version=|#install.ps1|[string]$Version = '|',";
-const INJ: &str = "mv \"$staged\" \"$target\"\nactivated=true|false # injected activation failure\nactivated=true#    Move-Item -LiteralPath $staged -Destination $target\n    $activated = $true|    throw \"injected activation failure\"\n    $activated = $true";
+const INJ_UNIX: (&str, &str) = (
+    "mv \"$staged\" \"$target\"\nactivated=true",
+    "false # injected activation failure\nactivated=true",
+);
+const INJ_WIN: (&str, &str) = (
+    "    Move-Item -LiteralPath $staged -Destination $target\n    $activated = $true",
+    "    throw \"injected activation failure\"\n    $activated = $true",
+);
 
 fn snapshot(dir: &Path) -> Res<Option<Env>> {
     fn walk(base: &Path, cur: &Path, m: &mut Env) -> Res {
@@ -218,8 +225,7 @@ pub fn run(root: &Path, commit: &str, assets_dir: Option<&Path>, report_dir: Opt
         tcase!("reject-wrong-adapter-identity" => "wrong identity with matching checksum" => Some(bad_id.clone()) => sum_for(&bad_id));
         let inj = tmp.0.join(scr_name);
         let body = read_str(&script)?.replace("\r\n", "\n");
-        let (u, w) = INJ.split_once('#').unwrap();
-        let (anc, mut_s) = if cfg!(windows) { w } else { u }.split_once('|').unwrap();
+        let (anc, mut_s) = if cfg!(windows) { INJ_WIN } else { INJ_UNIX };
         chk!(body.matches(anc).count() == 1 => "Activation fault injection lost its target");
         write_bytes(&inj, body.replace(anc, mut_s))?;
         write_bytes(&target.join("need-replacement.txt"), "mutated\n")?;
