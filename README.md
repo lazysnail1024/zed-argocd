@@ -86,6 +86,7 @@ With Rust installed via `rustup` (matching `rust-toolchain.toml`):
 cargo test --locked
 cargo build --locked --release --target wasm32-wasip2
 cargo xtask version
+cargo xtask lint-repo
 ```
 
 For source development in Zed, run **Install Dev Extension** and select the
