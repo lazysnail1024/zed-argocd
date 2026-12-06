@@ -1,66 +1,119 @@
-# Argo CD extension for Zed
+# zed-argocd
 
-Standalone Zed extension (`argocd-lsp`) for Argo CD YAML and Helm templates.
-This Rust/WASM adapter discovers or downloads the verified native Go language
-server [`argocd-ls`](https://github.com/lazysnail1024/argocd-lsp) and starts
-`argocd-ls serve --stdio`. YAML analysis and schemas live in
-[`lazysnail1024/argocd-lsp`](https://github.com/lazysnail1024/argocd-lsp);
-this repository contains no Go server code or native binaries.
+[![Zed adapter acceptance](https://github.com/lazysnail1024/zed-argocd/actions/workflows/ci.yml/badge.svg)](https://github.com/lazysnail1024/zed-argocd/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/lazysnail1024/zed-argocd?include_prereleases)](https://github.com/lazysnail1024/zed-argocd/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Install precompiled adapter
+Argo CD language support for the [Zed](https://zed.dev) editor.
+
+`zed-argocd` is a lightweight Rust/WASM Zed extension that pairs with the native Go language server [`argocd-ls`](https://github.com/lazysnail1024/argocd-lsp) to provide offline diagnostics, schema-aware completion, hover documentation, navigation, safe refactoring, Helm chart rendering actions, and starter snippets for Argo CD YAML.
+
+## What You Get in Zed
+
+- **Zero-config multi-version diagnostics** across **370 bundled Argo CD releases (`2.0.0` - `3.6.1`)** covering `Application`, `AppProject`, and `ApplicationSet`—no cluster connection or project config required.
+- **Cross-version incompatibility detection**: catches field combinations that never existed together in any single Argo CD release, alongside field types, required keys, and static domain rules.
+- **Hover, completion, and symbols**: schema-driven field/enum completions, inline documentation, document symbols, and bounded workspace symbol search.
+- **Navigation and safe edits**: jump to `AppProject` definitions and Application multi-source `$values` references, apply versioned Quick Fixes, rename private source refs, and perform verified cross-file `AppProject` renames.
+- **Helm chart support**: conservative static navigation inside Helm templates plus an explicit **Render chart and check Argo CD (saved files)** code action (Helm 3 & 4).
+- **Read-only explanations**: run **Explain current Argo CD analysis** or **Explain Argo CD compatibility candidates** from the code-action menu to inspect scope completeness, rename refusal reasons, and compatible Argo CD versions.
+
+### Example Diagnostics
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: guestbook
+  namespace: argocd
+spec:
+  project: missing-proj
+  source:
+    repoURL: https://github.com/argoproj/argocd-example-apps.git
+    path: guestbook
+    ksonnet:                     # removed before 3.x
+      environment: prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: guestbook
+  syncPolicy:
+    automated:
+      enabled: true              # introduced in 3.1+
+```
+
+```text
+app.yaml:12:7: error [SCHEMA_VERSION_COMBINATION] This field combination is not declared by any supported Argo CD release
+app.yaml:7:12: info  [CD_PROJECT_NAMESPACE_UNBOUND] Local project candidates are available for navigation; project policy and reverse references require an explicit controlPlaneNamespace in .argocd-ls.yaml
+```
+
+### Built-in YAML Snippets
+
+| Trigger Prefix | Resource |
+| --- | --- |
+| `argo-cd-application` | Argo CD `Application` manifest |
+| `argo-cd-project` | Argo CD `AppProject` manifest |
+| `argo-cd-applicationset` | Argo CD `ApplicationSet` with static List generator |
+
+## Installation
+
+> **Alpha notice:** This extension is distributed as a precompiled manual install while in alpha (not yet in the Zed Extension Registry). No Rust or Go toolchain is required.
 
 Close Zed, then run one command:
 
-Linux / macOS:
+**Linux / macOS:**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/lazysnail1024/zed-argocd/main/install.sh | sh
 ```
 
-Windows (PowerShell):
+**Windows (PowerShell):**
 
 ```powershell
 irm https://raw.githubusercontent.com/lazysnail1024/zed-argocd/main/install.ps1 | iex
 ```
 
-Restart Zed and open a project with Argo CD YAML. Re-run the same command to
-upgrade. The installer verifies the release ZIP against `SHA256SUMS`, retains
-one previous installation for rollback, and leaves Zed's downloaded native
-server cache untouched. No Rust or Go toolchain is required.
+Restart Zed and open any project containing Argo CD YAML. On first activation, the extension automatically downloads and SHA-256-verifies the matching platform binary of [`argocd-ls`](https://github.com/lazysnail1024/argocd-lsp/releases) (Linux amd64/arm64, macOS amd64/arm64, Windows amd64).
 
-Roll back on Linux / macOS (with Zed closed):
+### Upgrade, Rollback, and Offline Install
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/lazysnail1024/zed-argocd/main/install.sh | sh -s -- --rollback
+- **Upgrade:** Close Zed and re-run the install command above. The installer verifies `SHA256SUMS`, preserves one previous installation for rollback, and leaves Zed's downloaded native server cache untouched.
+- **Rollback (Linux / macOS):**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/lazysnail1024/zed-argocd/main/install.sh | sh -s -- --rollback
+  ```
+- **Rollback (Windows):** Download `install.ps1` and run:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File ./install.ps1 -Rollback
+  ```
+- **Offline install:** Place the release ZIP and `SHA256SUMS` in one directory and pass `--assets-dir DIR` (`-AssetsDir DIR` on Windows).
+
+## Zed Configuration
+
+The extension ID is `argocd-lsp`; the language server and settings key is `argocd-ls`.
+
+### Helm Templates
+
+With Zed's Helm extension installed, scope Helm language associations to your actual chart paths in global `settings.json`:
+
+```json
+{
+  "file_types": {
+    "Helm": ["**/charts/my-chart/templates/**/*.yaml"]
+  },
+  "languages": {
+    "Helm": {
+      "language_servers": ["helm", "argocd-ls", "..."]
+    }
+  }
+}
 ```
 
-On Windows, download `install.ps1` and run:
+### Custom Server Binary (`serverPath`)
 
-```powershell
-powershell -ExecutionPolicy Bypass -File ./install.ps1 -Rollback
-```
+The adapter resolves `argocd-ls` in order:
 
-For offline installation, place the release ZIP and `SHA256SUMS` in one
-directory and pass `--assets-dir DIR` (`-AssetsDir DIR` on Windows).
-
-## Server selection and Zed settings
-
-The extension ID is `argocd-lsp`; the language server and settings key is
-`argocd-ls`. YAML and Helm language modes map to `yaml` and `helm`.
-
-The adapter selects the native server in order:
-
-1. An explicit absolute `lsp.argocd-ls.settings.serverPath`.
+1. Explicit absolute `lsp.argocd-ls.settings.serverPath`.
 2. `argocd-ls` on Zed's worktree shell `PATH`.
-3. The platform binary from the exact `native-server-version` release on
-   [`lazysnail1024/argocd-lsp`](https://github.com/lazysnail1024/argocd-lsp/releases),
-   verified against `SHA256SUMS` and `version --json` before activation.
-
-A verified cached server works offline. Explicit `serverPath` or `PATH`
-installations keep priority on adapter upgrades and must be updated
-independently.
-
-Example `settings.json` override:
+3. Cached/downloaded binary for the pinned `native-server-version` from [`lazysnail1024/argocd-lsp`](https://github.com/lazysnail1024/argocd-lsp/releases), verified against `SHA256SUMS` and `version --json`.
 
 ```json
 {
@@ -74,13 +127,21 @@ Example `settings.json` override:
 }
 ```
 
-See [`lazysnail1024/argocd-lsp`](https://github.com/lazysnail1024/argocd-lsp)
-for `.argocd-ls.yaml` project configuration, target-version settings, Helm
-profiles, and standalone CLI usage.
+For `.argocd-ls.yaml` project configuration, target-version pinning, Helm profiles, and standalone CLI documentation, see [`lazysnail1024/argocd-lsp`](https://github.com/lazysnail1024/argocd-lsp).
 
-## Develop this extension
+## Ecosystem
 
-With Rust installed via `rustup` (matching `rust-toolchain.toml`):
+| Repository | Role |
+| --- | --- |
+| [`lazysnail1024/zed-argocd`](https://github.com/lazysnail1024/zed-argocd) | Zed Rust/WASM extension, snippets, and installer (this repo) |
+| [`lazysnail1024/argocd-lsp`](https://github.com/lazysnail1024/argocd-lsp) | Standalone Go language server & CLI for Argo CD |
+| [`lazysnail1024/zed-argo-workflows`](https://github.com/lazysnail1024/zed-argo-workflows) | Zed Rust/WASM extension for Argo Workflows |
+| [`lazysnail1024/argo-workflows-lsp`](https://github.com/lazysnail1024/argo-workflows-lsp) | Standalone Go language server & CLI for Argo Workflows |
+| [`lazysnail1024/k8s-crd-toolkit`](https://github.com/lazysnail1024/k8s-crd-toolkit) | Shared Go library for YAML CST, schema queries, indexing, and edits |
+
+## Development
+
+Requires Rust matching [`rust-toolchain.toml`](rust-toolchain.toml):
 
 ```sh
 cargo test --locked
@@ -89,11 +150,8 @@ cargo xtask version
 cargo xtask lint-repo
 ```
 
-For source development in Zed, run **Install Dev Extension** and select the
-root of this repository. Cargo and package tests do not replace real Zed GUI
-acceptance; see [host acceptance procedure](tests/HOST_ACCEPTANCE.md).
+To test a local checkout in Zed, run **zed: install dev extension** and select the root of this repository. For manual GUI verification, see [tests/HOST_ACCEPTANCE.md](tests/HOST_ACCEPTANCE.md).
 
 ## License
 
-MIT (`LICENSE`). Precompiled adapter ZIPs include original Rust dependency and
-standard library notices (`licenses/`).
+[MIT](LICENSE). Precompiled adapter ZIPs include original Rust dependency and standard library license notices (`licenses/`).
