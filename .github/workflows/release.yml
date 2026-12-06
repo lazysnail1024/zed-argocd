@@ -183,8 +183,10 @@ jobs:
             exit 1
           fi
           flags=()
+          latest_flag="--latest=true"
           if [[ "$RELEASE_VERSION" == *-* ]]; then
             flags+=(--prerelease)
+            latest_flag="--latest=false"
           fi
           gh release create "$RELEASE_TAG" artifacts/zed-release/* --verify-tag --target "$RELEASE_COMMIT" --draft --latest=false "${flags[@]}" --title "Argo CD Zed adapter $RELEASE_VERSION" --notes-file release-notes.md
-          gh release edit "$RELEASE_TAG" --draft=false --latest=false
+          gh release edit "$RELEASE_TAG" --draft=false "$latest_flag"

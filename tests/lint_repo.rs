@@ -24,10 +24,10 @@ fn normalize_path(path: &Path) -> PathBuf {
     out
 }
 
-fn first_toml_version(text: &str) -> Option<String> {
+fn first_toml_field(text: &str, key: &str) -> Option<String> {
     for line in text.lines() {
         let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("version") {
+        if let Some(rest) = trimmed.strip_prefix(key) {
             let rest = rest.trim_start();
             if let Some(rest) = rest.strip_prefix('=') {
                 let val = rest.trim().trim_matches('"');
@@ -116,13 +116,60 @@ fn repo_hygiene_and_links_stay_clean() {
     }
     let mut errs = Vec::new();
 
-    let cargo_ver = first_toml_version(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap());
-    let ext_ver =
-        first_toml_version(&std::fs::read_to_string(root.join("extension.toml")).unwrap());
+    let cargo_txt = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let ext_txt = std::fs::read_to_string(root.join("extension.toml")).unwrap();
+    let cargo_ver = first_toml_field(&cargo_txt, "version");
+    let ext_ver = first_toml_field(&ext_txt, "version");
     if cargo_ver.is_none() || cargo_ver != ext_ver {
         errs.push(format!(
             "Cargo.toml version ({cargo_ver:?}) != extension.toml version ({ext_ver:?})"
         ));
+    }
+    if root.join("extension.json").exists() {
+        errs.push("extension.json is superseded by extension.toml".into());
+    }
+    if let Ok(attrs) = std::fs::read_to_string(root.join(".gitattributes")) {
+        if attrs.contains("filter=lfs") {
+            errs.push(".gitattributes must not enable Git LFS".into());
+        }
+    }
+    match std::fs::read_to_string(root.join("LICENSE")) {
+        Ok(text) => {
+            let norm = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            let required = [
+                "copyright",
+                "permission is hereby granted, free of charge, to any person obtaining a copy",
+                "the above copyright notice and this permission notice shall be included in all",
+                "the software is provided \"as is\", without warranty of any kind, express or",
+            ];
+            if !required.iter().all(|p| norm.contains(p)) {
+                errs.push("LICENSE must match an accepted Zed Extension Registry license".into());
+            }
+        }
+        Err(_) => errs.push("Missing root LICENSE file for Zed Extension Registry".into()),
+    }
+    let ext_id = first_toml_field(&ext_txt, "id").unwrap_or_default();
+    if ext_id.is_empty()
+        || !ext_id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || ext_id.starts_with("zed-")
+        || ext_id.ends_with("-zed")
+        || ext_id.contains("extension")
+    {
+        errs.push(format!("Invalid Zed Extension Registry id: {ext_id}"));
+    }
+    let ext_name = first_toml_field(&ext_txt, "name").unwrap_or_default();
+    if ext_name.is_empty()
+        || ext_name.starts_with("Zed ")
+        || ext_name.ends_with(" Zed")
+        || ext_name.to_ascii_lowercase().contains("extension")
+    {
+        errs.push(format!("Invalid Zed Extension Registry name: {ext_name}"));
     }
     let native_ver = std::fs::read_to_string(root.join("native-server-version")).unwrap();
     let trimmed = native_ver.trim();

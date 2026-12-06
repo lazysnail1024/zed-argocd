@@ -1,7 +1,7 @@
 # zed-argocd
 
 [![Zed adapter acceptance](https://github.com/lazysnail1024/zed-argocd/actions/workflows/ci.yml/badge.svg)](https://github.com/lazysnail1024/zed-argocd/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/lazysnail1024/zed-argocd?include_prereleases)](https://github.com/lazysnail1024/zed-argocd/releases)
+[![Release](https://img.shields.io/github/v/release/lazysnail1024/zed-argocd)](https://github.com/lazysnail1024/zed-argocd/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Argo CD language support for the [Zed](https://zed.dev) editor.
@@ -55,9 +55,13 @@ app.yaml:7:12: info  [CD_PROJECT_NAMESPACE_UNBOUND] Local project candidates are
 
 ## Installation
 
-> **Alpha notice:** This extension is distributed as a precompiled manual install while in alpha (not yet in the Zed Extension Registry). No Rust or Go toolchain is required.
+### Zed Extensions
 
-Close Zed, then run one command:
+Once listed in the official [Zed Extension Registry](https://github.com/zed-industries/extensions), install **Argo CD Language Server** (`argocd-lsp`) directly from Zed's Extensions panel (**zed: extensions**).
+
+### Precompiled Manual Install
+
+To install or test release `0.0.1` immediately without a Rust or Go toolchain (or offline), close Zed and run one command:
 
 **Linux / macOS:**
 
@@ -141,7 +145,7 @@ For `.argocd-ls.yaml` project configuration, target-version pinning, Helm profil
 
 ## Development
 
-Requires Rust matching [`rust-toolchain.toml`](rust-toolchain.toml):
+Requires Rust matching [`rust-toolchain.toml`](rust-toolchain.toml) (`1.90` with target `wasm32-wasip2`, matching the official `zed-industries/extensions` build):
 
 ```sh
 cargo test --locked
@@ -149,6 +153,8 @@ cargo build --locked --release --target wasm32-wasip2
 cargo xtask version
 cargo xtask lint-repo
 ```
+
+CI additionally compiles and validates `archive.tar.gz` and `manifest.json` using the official `zed-extension` CLI with `RUSTUP_TOOLCHAIN=1.90`.
 
 To test a local checkout in Zed, run **zed: install dev extension** and select the root of this repository. For manual GUI verification, see [tests/HOST_ACCEPTANCE.md](tests/HOST_ACCEPTANCE.md).
 

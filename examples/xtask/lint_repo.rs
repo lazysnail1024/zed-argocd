@@ -94,9 +94,59 @@ fn check_markdown_links(root: &Path, rel: &str, text: &str, errs: &mut Vec<Strin
     }
 }
 
+fn check_registry_rules(root: &Path, mf: &serde_json::Value, errs: &mut Vec<String>) {
+    if root.join("extension.json").exists() {
+        errs.push("extension.json is superseded by extension.toml".into());
+    }
+    if let Ok(attrs) = std::fs::read_to_string(root.join(".gitattributes")) {
+        if attrs.contains("filter=lfs") {
+            errs.push(".gitattributes must not enable Git LFS".into());
+        }
+    }
+    match std::fs::read_to_string(root.join("LICENSE")) {
+        Ok(text) => {
+            let norm = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            let required = [
+                "copyright",
+                "permission is hereby granted, free of charge, to any person obtaining a copy",
+                "the above copyright notice and this permission notice shall be included in all",
+                "the software is provided \"as is\", without warranty of any kind, express or",
+            ];
+            if !required.iter().all(|p| norm.contains(p)) {
+                errs.push("LICENSE must match an accepted Zed Extension Registry license".into());
+            }
+        }
+        Err(_) => errs.push("Missing root LICENSE file for Zed Extension Registry".into()),
+    }
+    let id = mf["id"].as_str().unwrap_or("");
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || id.starts_with("zed-")
+        || id.ends_with("-zed")
+        || id.contains("extension")
+    {
+        errs.push(format!("Invalid Zed Extension Registry id: {id}"));
+    }
+    let name = mf["name"].as_str().unwrap_or("");
+    if name.is_empty()
+        || name.starts_with("Zed ")
+        || name.ends_with(" Zed")
+        || name.to_ascii_lowercase().contains("extension")
+    {
+        errs.push(format!("Invalid Zed Extension Registry name: {name}"));
+    }
+}
+
 pub fn run(root: &Path) -> package::Res {
     let mut errs = Vec::new();
-    let _ = package::identity(root, None)?;
+    let id_info = package::identity(root, None)?;
+    check_registry_rules(root, &id_info.1, &mut errs);
 
     let native_ver = package::read_str(&root.join("native-server-version"))?;
     let trimmed = native_ver.trim();
