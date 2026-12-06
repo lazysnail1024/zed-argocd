@@ -72,7 +72,7 @@ jobs:
           ref: ${{ needs.source.outputs.source }}
       - name: Install the pinned Rust toolchain
         shell: bash
-        run: rustup toolchain install 1.99.1 --profile minimal
+        run: rustup toolchain install 1.90 --profile minimal
       - name: Install, upgrade, roll back and fault-inject using public Release assets
         shell: bash
         env:
